@@ -269,14 +269,12 @@ app.on('ready', () => {
     ipcMain.handle('backup:importDatabase', async () => {
         return await importDatabase();
     });
-    // Print PDF handler.
+    // Print PDF handler (used by the Inventory report export).
     //
-    //   printPDF(dataUrl)                                → opens a preview window
-    //       with Chromium's PDF viewer; user prints manually (default copies 1).
-    //   printPDF(dataUrl, { copies: 2, autoPrint: true }) → opens a hidden
-    //       off-screen window, loads the PDF, then triggers the OS print
-    //       dialog with `copies` pre-selected. Used by Sale Order and Builty
-    //       so the operator doesn't need to re-type 2 every print.
+    //   printPDF(dataUrl) → opens a preview window with Chromium's PDF viewer;
+    //       the user prints manually. Sale Order and Builty no longer use this;
+    //       they print HTML through print:html below, because printing a PDF
+    //       through the embedded viewer comes out blank.
     ipcMain.handle('print:pdf', (_, dataUrl, options) => {
         const copies = Math.max(1, Math.floor(options?.copies ?? 1));
         const autoPrint = !!options?.autoPrint;
@@ -324,6 +322,64 @@ app.on('ready', () => {
                     resolve({ success: true, message: 'Preview closed' });
                 });
             }
+        });
+    });
+    // Print an HTML document (Sale Order / Builty bills).
+    //
+    // We render the bill as a normal HTML page, not a PDF, and print that.
+    // Printing a PDF through Chromium's embedded viewer prints a blank page (the
+    // viewer's web page has no printable DOM), which is why nothing came out.
+    // HTML prints reliably. The renderer bakes the 2 copies into the HTML itself,
+    // so we always ask the printer for a single pass.
+    //
+    // We print silently to the default printer when it is a real one, so a shop
+    // operator just clicks Print and the pages come out. If there is no real
+    // default printer, we fall back to the system dialog so they can pick one.
+    ipcMain.handle('print:html', (_, html) => {
+        return new Promise((resolve) => {
+            let settled = false;
+            const done = (r) => {
+                if (!settled) {
+                    settled = true;
+                    resolve(r);
+                }
+            };
+            const printWindow = new BrowserWindow({ show: false });
+            printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+            printWindow.webContents.once('did-finish-load', async () => {
+                // Prefer silent printing to a real default printer; fall back to the
+                // dialog if the default is a virtual printer (Print to PDF, XPS, etc.)
+                // or there is none.
+                let silent = false;
+                try {
+                    const printers = await printWindow.webContents.getPrintersAsync();
+                    const def = printers.find((p) => p.isDefault) ||
+                        (printers.length === 1 ? printers[0] : undefined);
+                    const virtual = /print to pdf|xps|onenote|fax|document writer/i;
+                    silent = !!def && !virtual.test(def.name);
+                }
+                catch {
+                    silent = false;
+                }
+                const print = (useSilent) => {
+                    printWindow.webContents.print({ silent: useSilent, printBackground: true, copies: 1 }, (success, failureReason) => {
+                        // A silent attempt can fail (printer offline). Show the dialog once.
+                        if (!success && useSilent) {
+                            print(false);
+                            return;
+                        }
+                        done({
+                            success,
+                            message: success ? 'Printed' : failureReason || 'Print cancelled',
+                        });
+                        if (!printWindow.isDestroyed())
+                            printWindow.close();
+                    });
+                };
+                print(silent);
+            });
+            // If the window closes before printing resolves, don't leave the promise hanging.
+            printWindow.on('closed', () => done({ success: true, message: 'closed' }));
         });
     });
     // Hybrid backup system:

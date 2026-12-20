@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     importDatabase: () => ipcRenderer.invoke('backup:importDatabase'),
     // Print API
     printPDF: (dataUrl, options) => ipcRenderer.invoke('print:pdf', dataUrl, options),
+    printHTML: (html) => ipcRenderer.invoke('print:html', html),
     // Sale Order API
     getSaleOrders: () => ipcRenderer.invoke('db:getSaleOrders'),
     getSaleOrder: (id) => ipcRenderer.invoke('db:getSaleOrder', id),

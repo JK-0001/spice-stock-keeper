@@ -1,103 +1,46 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
 import type { SaleOrderWithItems } from '@/lib/types';
+import { esc, printTwoCopies } from './printDocument';
 
-// How many copies to produce per print. Sale Orders are always printed 2 up
-// (customer + file copy). We bake the copies into the PDF as extra pages rather
-// than relying on the print dialog's "copies" field — on Windows the native
-// dialog ignores the value Electron passes and always shows 1, which is why the
-// client saw a default of 1. Baking it in makes 2 the true default.
-const PRINT_COPIES = 2;
+// Build the HTML for one Sale Order bill.
+function saleOrderHtml(order: SaleOrderWithItems): string {
+  const rows = order.items
+    .map((it, i) => {
+      const qty = it.unit ? `${esc(it.quantity)} ${esc(it.unit)}` : esc(it.quantity);
+      const disc = it.discount_percent != null ? `${esc(it.discount_percent)}%` : '—';
+      return (
+        '<tr>' +
+        `<td>${i + 1}</td>` +
+        `<td class="left">${esc(it.item_name)}</td>` +
+        `<td>${it.marka ? esc(it.marka) : '—'}</td>` +
+        `<td>${qty}</td>` +
+        `<td>${esc(it.rate)}</td>` +
+        `<td>${disc}</td>` +
+        '</tr>'
+      );
+    })
+    .join('');
 
-// Draws one complete Sale Order onto the current page(s) of `doc`.
-function drawSaleOrder(doc: jsPDF, order: SaleOrderWithItems) {
-  doc.setFontSize(18);
-  doc.text('Sale Order', 5, 20);
+  const notes =
+    order.notes && order.notes.trim().length > 0
+      ? `<div class="notes"><b>Notes:</b>${esc(order.notes)}</div>`
+      : '';
 
-  doc.setFontSize(10);
-  doc.text(`Serial No: ${order.serial_no}`, 5, 30);
-  doc.text(
-    `Date: ${format(new Date(order.order_date), 'dd MMM yyyy')}`,
-    5,
-    36
+  return (
+    '<h1>Sale Order</h1>' +
+    '<div class="meta">' +
+    `Serial No: ${esc(order.serial_no)}<br>` +
+    `Date: ${esc(format(new Date(order.order_date), 'dd MMM yyyy'))}<br>` +
+    `Party: ${esc(order.party_name)}` +
+    '</div>' +
+    '<table><thead><tr>' +
+    '<th>#</th><th class="left">Item Name</th><th>Marka</th>' +
+    '<th>Quantity</th><th>Rate</th><th>(-)%</th>' +
+    `</tr></thead><tbody>${rows}</tbody></table>` +
+    notes
   );
-  doc.text(`Party: ${order.party_name}`, 5, 42);
-
-  const tableData = order.items.map((it, i) => [
-    String(i + 1),
-    it.item_name,
-    it.marka || '—',
-    it.unit ? `${it.quantity} ${it.unit}` : String(it.quantity),
-    String(it.rate),
-    it.discount_percent != null ? `${it.discount_percent}%` : '—',
-  ]);
-
-  autoTable(doc, {
-    startY: 50,
-    margin: { left: 5, right: 5 },
-    tableWidth: 'auto',
-    head: [['#', 'Item Name', 'Marka', 'Quantity', 'Rate', '(-)%']],
-    body: tableData,
-    theme: 'striped',
-    styles: {
-      fontSize: 9,
-      cellPadding: 3,
-      halign: 'center',
-    },
-    headStyles: {
-      fillColor: [255, 179, 45],
-      textColor: [0, 0, 0],
-      fontStyle: 'normal',
-      fontSize: 10,
-      cellPadding: 3,
-      halign: 'center',
-    },
-    bodyStyles: {
-      halign: 'center',
-    },
-    columnStyles: {
-      0: { cellWidth: 10 },
-      1: { cellWidth: 50, halign: 'left' },
-      2: { cellWidth: 40 },
-      3: { cellWidth: 30 },
-      4: { cellWidth: 30 },
-      5: { cellWidth: 40 },
-    },
-    didParseCell: (data) => {
-      // Force alignment defensively: column 1 = left everywhere, everything else = center.
-      // Guards against any theme/style override that might slip past columnStyles.
-      if (data.column.index === 1) {
-        data.cell.styles.halign = 'left';
-      } else {
-        data.cell.styles.halign = 'center';
-      }
-    },
-  });
-
-  let cursorY = (doc as any).lastAutoTable.finalY + 8;
-
-  if (order.notes && order.notes.trim().length > 0) {
-    doc.setFontSize(10);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Notes:', 5, cursorY);
-    doc.setFont('helvetica', 'normal');
-    const lines = doc.splitTextToSize(order.notes, 190);
-    doc.text(lines, 5, cursorY + 5);
-  }
 }
 
 export function exportSaleOrderToPDF(order: SaleOrderWithItems) {
-  const doc = new jsPDF('p', 'mm', 'a4');
-
-  for (let copy = 0; copy < PRINT_COPIES; copy++) {
-    if (copy > 0) doc.addPage();
-    drawSaleOrder(doc, order);
-  }
-
-  // Build a clean `data:application/pdf;base64,…` URL. A bare content type
-  // (no filename parameter) is what Chromium's PDF viewer needs to render it.
-  const dataUrl = 'data:application/pdf;base64,' + btoa(doc.output());
-  // Copies are already baked into the PDF, so ask the print layer for 1.
-  window.electronAPI.printPDF(dataUrl, { copies: 1, autoPrint: true });
+  printTwoCopies(saleOrderHtml(order));
 }

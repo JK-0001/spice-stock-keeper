@@ -43,6 +43,7 @@ declare global {
         dataUrl: string,
         options?: PrintOptions
       ): Promise<{ success: boolean; message: string }>;
+      printHTML(html: string): Promise<{ success: boolean; message: string }>;
       getColdStorages: () => Promise<ColdStorage[]>;
       addColdStorage: (data: NewColdStorage) => Promise<ColdStorage>;
       getInventoryList: (filters?: InventoryFilters) => Promise<InventoryWithStorage[]>;

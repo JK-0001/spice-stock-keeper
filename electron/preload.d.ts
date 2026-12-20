@@ -43,6 +43,10 @@ declare global {
                 success: boolean;
                 message: string;
             }>;
+            printHTML: (html: string) => Promise<{
+                success: boolean;
+                message: string;
+            }>;
             getSaleOrders: () => Promise<SaleOrderWithItems[]>;
             getSaleOrder: (id: string) => Promise<SaleOrderWithItems | null>;
             addSaleOrder: (data: NewSaleOrder) => Promise<SaleOrderWithItems>;

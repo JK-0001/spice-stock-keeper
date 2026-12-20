@@ -91,6 +91,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     options?: PrintOptions
   ): Promise<{ success: boolean; message: string }> =>
     ipcRenderer.invoke('print:pdf', dataUrl, options),
+  printHTML: (html: string): Promise<{ success: boolean; message: string }> =>
+    ipcRenderer.invoke('print:html', html),
 
   // Sale Order API
   getSaleOrders: (): Promise<SaleOrderWithItems[]> => ipcRenderer.invoke('db:getSaleOrders'),
@@ -172,6 +174,7 @@ declare global {
         dataUrl: string,
         options?: PrintOptions
       ) => Promise<{ success: boolean; message: string }>;
+      printHTML: (html: string) => Promise<{ success: boolean; message: string }>;
       getSaleOrders: () => Promise<SaleOrderWithItems[]>;
       getSaleOrder: (id: string) => Promise<SaleOrderWithItems | null>;
       addSaleOrder: (data: NewSaleOrder) => Promise<SaleOrderWithItems>;
