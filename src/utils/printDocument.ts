@@ -31,6 +31,9 @@ const BASE_CSS = `
   tfoot td { font-weight: bold; }
   .notes { margin-top: 10px; white-space: pre-wrap; }
   .notes b { display: block; }
+  td.amount, th.amount { width: 26%; }
+  tr.calc td { height: 28px; }
+  td.totalbox { text-align: right; font-weight: bold; }
 `;
 
 // Wrap one bill's inner HTML into a full document with two copies and print it.

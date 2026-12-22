@@ -16,10 +16,16 @@ function saleOrderHtml(order: SaleOrderWithItems): string {
         `<td>${qty}</td>` +
         `<td>${esc(it.rate)}</td>` +
         `<td>${disc}</td>` +
+        '<td class="amount"></td>' +
         '</tr>'
       );
     })
     .join('');
+
+  // Two blank rows so the operator can add lines and work out amounts by hand.
+  const blankRow =
+    '<tr class="calc"><td></td><td class="left"></td><td></td><td></td><td></td><td></td><td class="amount"></td></tr>';
+  const blankRows = blankRow + blankRow;
 
   const notes =
     order.notes && order.notes.trim().length > 0
@@ -35,8 +41,10 @@ function saleOrderHtml(order: SaleOrderWithItems): string {
     '</div>' +
     '<table><thead><tr>' +
     '<th>#</th><th class="left">Item Name</th><th>Marka</th>' +
-    '<th>Quantity</th><th>Rate</th><th>(-)%</th>' +
-    `</tr></thead><tbody>${rows}</tbody></table>` +
+    '<th>Quantity</th><th>Rate</th><th>(-)%</th><th class="amount">Amount</th>' +
+    `</tr></thead><tbody>${rows}${blankRows}</tbody>` +
+    '<tfoot><tr><td colspan="6" class="totalbox">Total</td><td class="amount"></td></tr></tfoot>' +
+    '</table>' +
     notes
   );
 }
