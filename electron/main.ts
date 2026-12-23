@@ -1,5 +1,6 @@
 import { app, autoUpdater, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { updateElectronApp } from 'update-electron-app';
 
@@ -408,15 +409,16 @@ app.on('ready', () => {
 
   // Print an HTML document (Sale Order / Builty bills).
   //
-  // We render the bill as a normal HTML page, not a PDF, and print that.
-  // Printing a PDF through Chromium's embedded viewer prints a blank page (the
-  // viewer's web page has no printable DOM), which is why nothing came out.
-  // HTML prints reliably. The renderer bakes the 2 copies into the HTML itself,
-  // so we always ask the printer for a single pass.
+  // We render the bill to a real multi-page PDF with printToPDF, then send that
+  // PDF to the printer with SumatraPDF. Earlier we called webContents.print()
+  // on the HTML directly, but from a hidden window that only ever sent the
+  // first page to the printer, so a long bill got cut off. printToPDF
+  // paginates correctly, and SumatraPDF prints every page.
   //
-  // We print silently to the default printer when it is a real one, so a shop
-  // operator just clicks Print and the pages come out. If there is no real
-  // default printer, we fall back to the system dialog so they can pick one.
+  // The renderer bakes the 2 copies into the HTML, so one print pass makes both.
+  // We print silently to a real default printer so the operator just clicks
+  // once. If there is no real default printer (or anything fails), we fall back
+  // to the Windows print dialog so printing still works.
   ipcMain.handle('print:html', (_, html: string) => {
     return new Promise<{ success: boolean; message: string }>((resolve) => {
       let settled = false;
@@ -427,44 +429,80 @@ app.on('ready', () => {
         }
       };
 
+      // SumatraPDF ships beside the app (extraResource) in production, and comes
+      // from node_modules in development.
+      const SUMATRA_EXE = 'SumatraPDF-3.4.6-32.exe';
+      const sumatraPath = app.isPackaged
+        ? path.join(process.resourcesPath, SUMATRA_EXE)
+        : path.join(app.getAppPath(), 'node_modules', 'pdf-to-printer', 'dist', SUMATRA_EXE);
+      const removeLater = (file: string) =>
+        setTimeout(() => {
+          try {
+            fs.unlinkSync(file);
+          } catch {
+            /* already gone */
+          }
+        }, 20000);
+
       const printWindow = new BrowserWindow({ show: false });
+
+      // Fallback path: hand the loaded page to the Windows print dialog.
+      const printViaDialog = () => {
+        printWindow.webContents.print(
+          { silent: false, printBackground: true, copies: 1 },
+          (success, failureReason) => {
+            done({
+              success,
+              message: success ? 'Printed' : failureReason || 'Print cancelled',
+            });
+            if (!printWindow.isDestroyed()) printWindow.close();
+          }
+        );
+      };
+
       printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
 
       printWindow.webContents.once('did-finish-load', async () => {
-        // Prefer silent printing to a real default printer; fall back to the
-        // dialog if the default is a virtual printer (Print to PDF, XPS, etc.)
-        // or there is none.
-        let silent = false;
+        // Find a real default printer; skip virtual ones (Print to PDF, XPS...).
+        let printerName: string | undefined;
         try {
           const printers = await printWindow.webContents.getPrintersAsync();
           const def =
             printers.find((p) => p.isDefault) ||
             (printers.length === 1 ? printers[0] : undefined);
           const virtual = /print to pdf|xps|onenote|fax|document writer/i;
-          silent = !!def && !virtual.test(def.name);
+          if (def && !virtual.test(def.name)) printerName = def.name;
         } catch {
-          silent = false;
+          printerName = undefined;
         }
 
-        const print = (useSilent: boolean) => {
-          printWindow.webContents.print(
-            { silent: useSilent, printBackground: true, copies: 1 },
-            (success, failureReason) => {
-              // A silent attempt can fail (printer offline). Show the dialog once.
-              if (!success && useSilent) {
-                print(false);
-                return;
-              }
-              done({
-                success,
-                message: success ? 'Printed' : failureReason || 'Print cancelled',
-              });
-              if (!printWindow.isDestroyed()) printWindow.close();
-            }
-          );
-        };
+        if (!printerName) {
+          // No usable default printer: let the operator pick one in the dialog.
+          printViaDialog();
+          return;
+        }
 
-        print(silent);
+        try {
+          const pdf = await printWindow.webContents.printToPDF({ printBackground: true });
+          const tmpFile = path.join(app.getPath('temp'), `spicein-bill-${Date.now()}.pdf`);
+          fs.writeFileSync(tmpFile, pdf);
+
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          const { print: printPdf } = require('pdf-to-printer');
+          try {
+            await printPdf(tmpFile, { printer: printerName, sumatraPdfPath: sumatraPath });
+            done({ success: true, message: 'Printed' });
+            if (!printWindow.isDestroyed()) printWindow.close();
+          } catch {
+            // PDF printing failed: fall back to the dialog so printing still works.
+            printViaDialog();
+          } finally {
+            removeLater(tmpFile);
+          }
+        } catch {
+          // printToPDF failed: fall back to the dialog.
+          printViaDialog();
+        }
       });
 
       // If the window closes before printing resolves, don't leave the promise hanging.

@@ -7,6 +7,12 @@ module.exports = {
     name: 'SpiceIn',
     executableName: 'SpiceIn',
     icon: './build-resources/icon',
+    // Ship SumatraPDF alongside the app so the print handler can send a
+    // generated PDF straight to the printer. It lands in the app's resources
+    // folder (process.resourcesPath) at runtime.
+    extraResource: [
+      './node_modules/pdf-to-printer/dist/SumatraPDF-3.4.6-32.exe',
+    ],
     // Keep the packaged asar lean — exclude source code, dev artifacts, and
     // stray files that sometimes sit in the project root. The runtime only
     // needs dist/, dist-electron/, package.json, and production node_modules.
@@ -32,6 +38,9 @@ module.exports = {
       /^\/test_triggers\.js$/,
       /^\/index\.html$/,
       /^\/package-lock\.json$/,
+      // The SumatraPDF binary is shipped via extraResource; keep the duplicate
+      // copy inside node_modules out of the asar to keep it lean.
+      /node_modules[\\/]pdf-to-printer[\\/]dist[\\/]SumatraPDF-.*\.exe$/,
     ],
   },
   rebuildConfig: {},
