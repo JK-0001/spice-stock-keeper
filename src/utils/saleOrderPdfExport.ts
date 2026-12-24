@@ -42,9 +42,11 @@ function saleOrderHtml(order: SaleOrderWithItems): string {
     '<table><thead><tr>' +
     '<th>#</th><th class="left">Item Name</th><th>Marka</th>' +
     '<th>Quantity</th><th>Rate</th><th>(-)%</th><th class="amount">Amount</th>' +
-    `</tr></thead><tbody>${rows}${blankRows}</tbody>` +
-    '<tfoot><tr><td colspan="6" class="totalbox">Total</td><td class="amount"></td></tr></tfoot>' +
-    '</table>' +
+    // Total is the last body row (not a <tfoot>) so it prints only once, at the
+    // very end. A <tfoot> would repeat at the bottom of every page.
+    `</tr></thead><tbody>${rows}${blankRows}` +
+    '<tr><td colspan="6" class="totalbox">Total</td><td class="amount"></td></tr>' +
+    '</tbody></table>' +
     notes
   );
 }

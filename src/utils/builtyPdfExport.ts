@@ -38,9 +38,11 @@ function builtyHtml(builty: BuiltyWithItems): string {
     '</div>' +
     '<table><thead><tr>' +
     '<th>#</th><th class="left">Item Name</th><th>Marka</th><th>Quantity</th>' +
-    `</tr></thead><tbody>${rows}</tbody>` +
-    `<tfoot><tr><td></td><td class="left">Total</td><td></td><td>${totalText}</td></tr></tfoot>` +
-    '</table>' +
+    // Total is the last body row (not a <tfoot>) so it prints only once, at the
+    // very end. A <tfoot> would repeat at the bottom of every page.
+    `</tr></thead><tbody>${rows}` +
+    `<tr><td></td><td class="left">Total</td><td></td><td>${totalText}</td></tr>` +
+    '</tbody></table>' +
     notes
   );
 }

@@ -483,14 +483,26 @@ app.on('ready', () => {
         }
 
         try {
-          const pdf = await printWindow.webContents.printToPDF({ printBackground: true });
+          // The client prints bills on A5 sheets (A4 cut across the middle) fed
+          // landscape, so the PDF is laid out A5 landscape and SumatraPDF is told
+          // to print A5, landscape.
+          const pdf = await printWindow.webContents.printToPDF({
+            printBackground: true,
+            pageSize: 'A5',
+            landscape: true,
+          });
           const tmpFile = path.join(app.getPath('temp'), `spicein-bill-${Date.now()}.pdf`);
           fs.writeFileSync(tmpFile, pdf);
 
           // eslint-disable-next-line @typescript-eslint/no-var-requires
           const { print: printPdf } = require('pdf-to-printer');
           try {
-            await printPdf(tmpFile, { printer: printerName, sumatraPdfPath: sumatraPath });
+            await printPdf(tmpFile, {
+              printer: printerName,
+              paperSize: 'A5',
+              orientation: 'landscape',
+              sumatraPdfPath: sumatraPath,
+            });
             done({ success: true, message: 'Printed' });
             if (!printWindow.isDestroyed()) printWindow.close();
           } catch {

@@ -16,23 +16,27 @@ export function esc(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+// The client prints each bill on an A5 sheet cut from an A4 (A4 cut across the
+// middle), and feeds it landscape: a wide page, 210mm across by 148mm tall. The
+// wide page gives the 7 columns room, while rows stay compact so a long bill
+// fills the sheet before rolling to a second one.
 const BASE_CSS = `
-  @page { size: A4; margin: 10mm; }
+  @page { size: A5 landscape; margin: 6mm; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 12px; }
-  .copy { padding: 4mm; page-break-after: always; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11px; }
+  .copy { padding: 2mm; page-break-after: always; }
   .copy:last-child { page-break-after: auto; }
-  h1 { font-size: 20px; margin: 0 0 8px; }
-  .meta { margin-bottom: 10px; line-height: 1.5; }
+  h1 { font-size: 16px; margin: 0 0 6px; }
+  .meta { margin-bottom: 7px; line-height: 1.4; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #000; padding: 5px 6px; text-align: center; }
+  th, td { border: 1px solid #000; padding: 3px 6px; text-align: center; }
   th { background: #ffb32d; font-weight: normal; }
   td.left, th.left { text-align: left; }
   tfoot td { font-weight: bold; }
-  .notes { margin-top: 10px; white-space: pre-wrap; }
+  .notes { margin-top: 8px; white-space: pre-wrap; }
   .notes b { display: block; }
   td.amount, th.amount { width: 26%; }
-  tr.calc td { height: 28px; }
+  tr.calc td { height: 18px; }
   td.totalbox { text-align: right; font-weight: bold; }
 `;
 
