@@ -19,6 +19,22 @@ export function esc(value: unknown): string {
 
 const MARGIN = 8; // mm, clear of the printer's unprintable edge
 
+// Sale Order and Builty on a half sheet (A5 landscape) are set large: the first
+// page carries this many item rows, later pages use the same size.
+const FIRST_PAGE_ROWS = 15;
+
+const halfSheetCss = (paper: Paper) => {
+  const heading = 30 + 65; // px: the title and the three lines under it, as set below
+  const printable = ((paper.usedHeight - 2 * MARGIN) * 96) / 25.4; // px
+  const row = Math.floor((printable - heading) / (FIRST_PAGE_ROWS + 1)); // +1: table header
+  return `
+  body { font-size: ${Math.round(row * 0.56)}px; }
+  h1 { font-size: 20px; line-height: 24px; margin: 0 0 6px; }
+  .meta { line-height: 19px; margin-bottom: 8px; }
+  th, td, tr.calc td { height: ${row}px; padding: 2px 6px; line-height: 1.2; }
+`;
+};
+
 const css = (paper: Paper) => `
   @page { size: ${paper.paperSize} ${paper.orientation}; margin: ${MARGIN}mm ${MARGIN}mm ${
     paper.height - paper.usedHeight + MARGIN
@@ -50,7 +66,9 @@ export function openBillPrint(title: string, billHtml: string) {
     title,
     render: (paper, copies) =>
       window.electronAPI.renderPdf(
-        `<!doctype html><html><head><meta charset="utf-8"><style>${css(paper)}</style></head><body>` +
+        `<!doctype html><html><head><meta charset="utf-8"><style>${css(paper)}${
+          paper.usedHeight === 148 ? halfSheetCss(paper) : ''
+        }</style></head><body>` +
           `<div class="copy">${billHtml}</div>`.repeat(copies) +
           `</body></html>`
       ),
