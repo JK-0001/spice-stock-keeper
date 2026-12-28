@@ -25,8 +25,6 @@ import type {
 } from './lib/types';
 
 declare global {
-  type PrintOptions = { copies?: number; autoPrint?: boolean };
-
   type UpdateStatus =
     | 'idle'
     | 'checking'
@@ -39,11 +37,12 @@ declare global {
 
   interface Window {
     electronAPI: {
-      printPDF(
-        dataUrl: string,
-        options?: PrintOptions
+      getPrinters(): Promise<{ name: string; isDefault: boolean }[]>;
+      renderPdf(html: string): Promise<{ data: string; pages: number }>;
+      printFile(
+        data: string,
+        options: { printer: string; paperSize: string }
       ): Promise<{ success: boolean; message: string }>;
-      printHTML(html: string): Promise<{ success: boolean; message: string }>;
       getColdStorages: () => Promise<ColdStorage[]>;
       addColdStorage: (data: NewColdStorage) => Promise<ColdStorage>;
       getInventoryList: (filters?: InventoryFilters) => Promise<InventoryWithStorage[]>;

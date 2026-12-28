@@ -25,7 +25,6 @@ import type {
   UpdatePartyMaster,
 } from './types';
 
-type PrintOptions = { copies?: number; autoPrint?: boolean };
 
 type UpdateStatus =
   | 'idle'
@@ -85,14 +84,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   importDatabase: (): Promise<{ success: boolean; message: string; cancelled?: boolean; needsRestart?: boolean }> =>
     ipcRenderer.invoke('backup:importDatabase'),
 
-  // Print API
-  printPDF: (
-    dataUrl: string,
-    options?: PrintOptions
+  // Print API (used by the print pop-up)
+  getPrinters: (): Promise<{ name: string; isDefault: boolean }[]> =>
+    ipcRenderer.invoke('print:printers'),
+  renderPdf: (html: string): Promise<{ data: string; pages: number }> =>
+    ipcRenderer.invoke('print:render', html),
+  printFile: (
+    data: string,
+    options: { printer: string; paperSize: string }
   ): Promise<{ success: boolean; message: string }> =>
-    ipcRenderer.invoke('print:pdf', dataUrl, options),
-  printHTML: (html: string): Promise<{ success: boolean; message: string }> =>
-    ipcRenderer.invoke('print:html', html),
+    ipcRenderer.invoke('print:send', data, options),
 
   // Sale Order API
   getSaleOrders: (): Promise<SaleOrderWithItems[]> => ipcRenderer.invoke('db:getSaleOrders'),
@@ -170,11 +171,12 @@ declare global {
       createBackup: () => Promise<{ success: boolean; message: string; filePath?: string }>;
       createManualBackup: () => Promise<{ success: boolean; message: string }>;
       importDatabase: () => Promise<{ success: boolean; message: string; cancelled?: boolean; needsRestart?: boolean }>;
-      printPDF: (
-        dataUrl: string,
-        options?: PrintOptions
+      getPrinters: () => Promise<{ name: string; isDefault: boolean }[]>;
+      renderPdf: (html: string) => Promise<{ data: string; pages: number }>;
+      printFile: (
+        data: string,
+        options: { printer: string; paperSize: string }
       ) => Promise<{ success: boolean; message: string }>;
-      printHTML: (html: string) => Promise<{ success: boolean; message: string }>;
       getSaleOrders: () => Promise<SaleOrderWithItems[]>;
       getSaleOrder: (id: string) => Promise<SaleOrderWithItems | null>;
       addSaleOrder: (data: NewSaleOrder) => Promise<SaleOrderWithItems>;

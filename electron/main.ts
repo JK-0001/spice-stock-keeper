@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, ipcMain } from 'electron';
+import { app, autoUpdater, BrowserWindow, ipcMain, net } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -46,26 +46,40 @@ let updateState: { status: UpdateStatus; version: string | null; error: string |
   error: null,
 };
 
+// A failure the user can act on, in plain words. The raw text (URLs, Squirrel
+// wording) only goes to the log.
+function updateFailed(err: unknown) {
+  const raw = err instanceof Error ? err.message : String(err);
+  console.error('Update failed:', raw);
+  // Squirrel refuses a new check while a download is running. That is not a
+  // failure: keep showing what is already under way.
+  if (raw.includes('already running') || updateState.status === 'downloaded') return;
+  updateState = {
+    status: 'error',
+    version: null,
+    error: net.isOnline()
+      ? 'Could not check for updates right now. Please try again later.'
+      : 'No internet connection. Connect to the internet and try again.',
+  };
+}
+
 if (app.isPackaged) {
   autoUpdater.on('checking-for-update', () => {
-    updateState = { ...updateState, status: 'checking', error: null };
+    // The hourly check also fires while a download runs, or after it finished.
+    if (updateState.status === 'available' || updateState.status === 'downloaded') return;
+    updateState = { status: 'checking', version: null, error: null };
   });
   autoUpdater.on('update-available', () => {
-    updateState = { ...updateState, status: 'available', error: null };
+    updateState = { status: 'available', version: null, error: null };
   });
   autoUpdater.on('update-not-available', () => {
+    if (updateState.status === 'downloaded') return;
     updateState = { status: 'not-available', version: null, error: null };
   });
   autoUpdater.on('update-downloaded', (_e, _notes, releaseName) => {
     updateState = { status: 'downloaded', version: releaseName ?? null, error: null };
   });
-  autoUpdater.on('error', (err) => {
-    updateState = {
-      status: 'error',
-      version: null,
-      error: err?.message ?? String(err),
-    };
-  });
+  autoUpdater.on('error', updateFailed);
 }
 
 // Auto-update from GitHub Releases via update.electronjs.org (free service).
@@ -105,6 +119,8 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      // Chromium's PDF viewer, used for the preview in the print pop-up.
+      plugins: true,
     },
   });
 
@@ -259,66 +275,24 @@ app.on('ready', () => {
   // App info + manual update check
   ipcMain.handle('app:getVersion', () => app.getVersion());
   ipcMain.handle('update:getState', () => updateState);
+  // Starts a check and returns at once. The Settings page reads update:getState
+  // until there is a result.
   ipcMain.handle('update:check', () => {
-    return new Promise<typeof updateState>((resolve) => {
-      if (!app.isPackaged) {
-        resolve({ status: 'dev', version: null, error: null });
-        return;
-      }
-      // Already downloaded earlier in this session? Just reflect that.
-      if (updateState.status === 'downloaded') {
-        resolve(updateState);
-        return;
-      }
-
-      let settled = false;
-      const settle = (state: typeof updateState) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        clearTimeout(timeout);
-        resolve(state);
-      };
-      const onNotAvail = () =>
-        settle({ status: 'not-available', version: null, error: null });
-      const onDownloaded = (
-        _e: unknown,
-        _notes: unknown,
-        releaseName: string | undefined
-      ) =>
-        settle({ status: 'downloaded', version: releaseName ?? null, error: null });
-      const onError = (err: Error) =>
-        settle({
-          status: 'error',
-          version: null,
-          error: err?.message ?? String(err),
-        });
-      const cleanup = () => {
-        autoUpdater.removeListener('update-not-available', onNotAvail);
-        autoUpdater.removeListener('update-downloaded', onDownloaded);
-        autoUpdater.removeListener('error', onError);
-      };
-      autoUpdater.once('update-not-available', onNotAvail);
-      autoUpdater.once('update-downloaded', onDownloaded);
-      autoUpdater.once('error', onError);
-
-      // The Squirrel updater has no download-progress event, so we cap the
-      // manual-check wait at 2 min. If a download is still in flight it
-      // will finish in the background and `updateState` will reflect it.
-      const timeout = setTimeout(() => {
-        settle(updateState);
-      }, 120_000);
-
-      try {
-        autoUpdater.checkForUpdates();
-      } catch (err) {
-        settle({
-          status: 'error',
-          version: null,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    });
+    if (!app.isPackaged) {
+      return { status: 'dev', version: null, error: null };
+    }
+    // Already checking, downloading or downloaded: report that instead of
+    // starting a second check, which Squirrel refuses.
+    if (['checking', 'available', 'downloaded'].includes(updateState.status)) {
+      return updateState;
+    }
+    updateState = { status: 'checking', version: null, error: null };
+    try {
+      autoUpdater.checkForUpdates();
+    } catch (err) {
+      updateFailed(err);
+    }
+    return updateState;
   });
   ipcMain.handle('update:restartAndInstall', () => {
     if (!app.isPackaged) {
@@ -344,183 +318,71 @@ app.on('ready', () => {
     return await importDatabase();
   });
 
-  // Print PDF handler (used by the Inventory report export).
-  //
-  //   printPDF(dataUrl) → opens a preview window with Chromium's PDF viewer;
-  //       the user prints manually. Sale Order and Builty no longer use this;
-  //       they print HTML through print:html below, because printing a PDF
-  //       through the embedded viewer comes out blank.
-  ipcMain.handle(
-    'print:pdf',
-    (_, dataUrl: string, options?: { copies?: number; autoPrint?: boolean }) => {
-      const copies = Math.max(1, Math.floor(options?.copies ?? 1));
-      const autoPrint = !!options?.autoPrint;
+  // Printing. Every Print button opens the pop-up in the app (PrintDialog):
+  // it asks for the printer list, shows the pages as a PDF, and sends that same
+  // PDF to the chosen printer, so what is previewed is what gets printed.
+  ipcMain.handle('print:printers', async () => {
+    if (!mainWindow) return [];
+    const printers = await mainWindow.webContents.getPrintersAsync();
+    return printers.map((p) => ({ name: p.name, isDefault: p.isDefault }));
+  });
 
-      return new Promise<{ success: boolean; message: string }>((resolve) => {
-        const printWindow = new BrowserWindow({
-          show: !autoPrint,
-          width: 900,
-          height: 700,
-          title: 'SpiceIn - Print Preview',
-          modal: !autoPrint,
-          parent: autoPrint ? undefined : mainWindow ?? undefined,
-          resizable: true,
-          webPreferences: {
-            // Chromium's built-in PDF viewer (PDFium) is gated behind this
-            // flag and is OFF by default. Without it a `data:application/pdf`
-            // URL never renders, so webContents.print() prints a blank page —
-            // which is why Sale Order / Builty printing produced nothing.
-            plugins: true,
-          },
-        });
-
-        printWindow.loadURL(dataUrl);
-
-        if (autoPrint) {
-          // Wait for the PDF to render inside Chromium's PDF plugin, then
-          // trigger the OS print dialog with the requested copies.
-          printWindow.webContents.once('did-finish-load', () => {
-            setTimeout(() => {
-              printWindow.webContents.print(
-                { copies, silent: false },
-                (success, failureReason) => {
-                  resolve({
-                    success,
-                    message: success ? 'Printed' : failureReason || 'Print cancelled',
-                  });
-                  if (!printWindow.isDestroyed()) printWindow.close();
-                }
-              );
-            }, 400);
-          });
-          // Safety net: if the window gets closed without print firing,
-          // still resolve so the renderer promise never dangles.
-          printWindow.on('closed', () => {
-            resolve({ success: true, message: 'Preview closed' });
-          });
-        } else {
-          printWindow.on('closed', () => {
-            resolve({ success: true, message: 'Preview closed' });
-          });
-        }
+  // Turn a bill's HTML into a PDF. The page size and margins come from the
+  // HTML's own @page rule, and copies are already baked into the HTML.
+  ipcMain.handle('print:render', async (_, html: string) => {
+    const renderWindow = new BrowserWindow({ show: false });
+    try {
+      await renderWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+      const pdf = await renderWindow.webContents.printToPDF({
+        printBackground: true,
+        preferCSSPageSize: true,
+        margins: { top: 0, bottom: 0, left: 0, right: 0 },
       });
+      const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g) ?? []).length;
+      return { data: pdf.toString('base64'), pages };
+    } finally {
+      renderWindow.destroy();
     }
-  );
+  });
 
-  // Print an HTML document (Sale Order / Builty bills).
-  //
-  // We render the bill to a real multi-page PDF with printToPDF, then send that
-  // PDF to the printer with SumatraPDF. Earlier we called webContents.print()
-  // on the HTML directly, but from a hidden window that only ever sent the
-  // first page to the printer, so a long bill got cut off. printToPDF
-  // paginates correctly, and SumatraPDF prints every page.
-  //
-  // The renderer bakes the 2 copies into the HTML, so one print pass makes both.
-  // We print silently to a real default printer so the operator just clicks
-  // once. If there is no real default printer (or anything fails), we fall back
-  // to the Windows print dialog so printing still works.
-  ipcMain.handle('print:html', (_, html: string) => {
-    return new Promise<{ success: boolean; message: string }>((resolve) => {
-      let settled = false;
-      const done = (r: { success: boolean; message: string }) => {
-        if (!settled) {
-          settled = true;
-          resolve(r);
-        }
-      };
-
+  // Send a finished PDF to a printer with SumatraPDF.
+  // Only the paper size is passed, never an orientation: SumatraPDF then turns
+  // each page to fill the sheet at full size. Asking for "landscape" left the
+  // sheet upright and shrank the bill to 70%.
+  ipcMain.handle(
+    'print:send',
+    async (
+      _,
+      data: string,
+      options: { printer: string; paperSize: string }
+    ) => {
       // SumatraPDF ships beside the app (extraResource) in production, and comes
       // from node_modules in development.
       const SUMATRA_EXE = 'SumatraPDF-3.4.6-32.exe';
-      const sumatraPath = app.isPackaged
+      const sumatraPdfPath = app.isPackaged
         ? path.join(process.resourcesPath, SUMATRA_EXE)
         : path.join(app.getAppPath(), 'node_modules', 'pdf-to-printer', 'dist', SUMATRA_EXE);
-      const removeLater = (file: string) =>
+      const tmpFile = path.join(app.getPath('temp'), `spicein-print-${Date.now()}.pdf`);
+      try {
+        fs.writeFileSync(tmpFile, Buffer.from(data, 'base64'));
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { print: printPdf } = require('pdf-to-printer');
+        // 'shrink' keeps everything inside the printer's printable area.
+        await printPdf(tmpFile, { ...options, scale: 'shrink', sumatraPdfPath });
+        return { success: true, message: 'Sent to printer' };
+      } catch (err) {
+        return { success: false, message: err instanceof Error ? err.message : String(err) };
+      } finally {
         setTimeout(() => {
           try {
-            fs.unlinkSync(file);
+            fs.unlinkSync(tmpFile);
           } catch {
             /* already gone */
           }
         }, 20000);
-
-      const printWindow = new BrowserWindow({ show: false });
-
-      // Fallback path: hand the loaded page to the Windows print dialog.
-      const printViaDialog = () => {
-        printWindow.webContents.print(
-          { silent: false, printBackground: true, copies: 1 },
-          (success, failureReason) => {
-            done({
-              success,
-              message: success ? 'Printed' : failureReason || 'Print cancelled',
-            });
-            if (!printWindow.isDestroyed()) printWindow.close();
-          }
-        );
-      };
-
-      printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-
-      printWindow.webContents.once('did-finish-load', async () => {
-        // Find a real default printer; skip virtual ones (Print to PDF, XPS...).
-        let printerName: string | undefined;
-        try {
-          const printers = await printWindow.webContents.getPrintersAsync();
-          const def =
-            printers.find((p) => p.isDefault) ||
-            (printers.length === 1 ? printers[0] : undefined);
-          const virtual = /print to pdf|xps|onenote|fax|document writer/i;
-          if (def && !virtual.test(def.name)) printerName = def.name;
-        } catch {
-          printerName = undefined;
-        }
-
-        if (!printerName) {
-          // No usable default printer: let the operator pick one in the dialog.
-          printViaDialog();
-          return;
-        }
-
-        try {
-          // The client prints bills on A5 sheets (A4 cut across the middle) fed
-          // landscape, so the PDF is laid out A5 landscape and SumatraPDF is told
-          // to print A5, landscape.
-          const pdf = await printWindow.webContents.printToPDF({
-            printBackground: true,
-            pageSize: 'A5',
-            landscape: true,
-          });
-          const tmpFile = path.join(app.getPath('temp'), `spicein-bill-${Date.now()}.pdf`);
-          fs.writeFileSync(tmpFile, pdf);
-
-          // eslint-disable-next-line @typescript-eslint/no-var-requires
-          const { print: printPdf } = require('pdf-to-printer');
-          try {
-            await printPdf(tmpFile, {
-              printer: printerName,
-              paperSize: 'A5',
-              orientation: 'landscape',
-              sumatraPdfPath: sumatraPath,
-            });
-            done({ success: true, message: 'Printed' });
-            if (!printWindow.isDestroyed()) printWindow.close();
-          } catch {
-            // PDF printing failed: fall back to the dialog so printing still works.
-            printViaDialog();
-          } finally {
-            removeLater(tmpFile);
-          }
-        } catch {
-          // printToPDF failed: fall back to the dialog.
-          printViaDialog();
-        }
-      });
-
-      // If the window closes before printing resolves, don't leave the promise hanging.
-      printWindow.on('closed', () => done({ success: true, message: 'closed' }));
-    });
-  });
+      }
+    }
+  );
 
   // Hybrid backup system:
   // 1. Check and create backup on startup if last backup is > 24 hours old

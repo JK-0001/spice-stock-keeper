@@ -22,9 +22,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     createBackup: () => ipcRenderer.invoke('backup:create'),
     createManualBackup: () => ipcRenderer.invoke('backup:createManual'),
     importDatabase: () => ipcRenderer.invoke('backup:importDatabase'),
-    // Print API
-    printPDF: (dataUrl, options) => ipcRenderer.invoke('print:pdf', dataUrl, options),
-    printHTML: (html) => ipcRenderer.invoke('print:html', html),
+    // Print API (used by the print pop-up)
+    getPrinters: () => ipcRenderer.invoke('print:printers'),
+    renderPdf: (html) => ipcRenderer.invoke('print:render', html),
+    printFile: (data, options) => ipcRenderer.invoke('print:send', data, options),
     // Sale Order API
     getSaleOrders: () => ipcRenderer.invoke('db:getSaleOrders'),
     getSaleOrder: (id) => ipcRenderer.invoke('db:getSaleOrder', id),

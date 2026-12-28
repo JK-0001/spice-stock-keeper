@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Upload,
@@ -50,45 +50,71 @@ export default function Settings() {
     };
   }, []);
 
+  // Set after a button press, so the result is announced when it arrives.
+  const awaitingResult = useRef(false);
+
+  // The check and download run in the background: keep the page in step with them.
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const s = await window.electronAPI.getUpdateState();
+        setUpdateState((prev) =>
+          prev.status === s.status && prev.version === s.version && prev.error === s.error ? prev : s
+        );
+      } catch {
+        /* non-fatal */
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!awaitingResult.current) return;
+    switch (updateState.status) {
+      case 'downloaded':
+        toast({
+          title: `Update ready${updateState.version ? ` (${updateState.version})` : ''}`,
+          description: 'Click Restart & Install to apply.',
+        });
+        break;
+      case 'not-available':
+        toast({ title: "You're on the latest version", description: `SpiceIn v${version}` });
+        break;
+      case 'error':
+        toast({
+          title: 'Could not check for updates',
+          description: updateState.error ?? 'Please try again later.',
+          variant: 'destructive',
+        });
+        break;
+      case 'dev':
+        toast({
+          title: 'Updates disabled in dev',
+          description: 'Install the packaged build to receive updates.',
+        });
+        break;
+      default:
+        return; // still checking or downloading
+    }
+    awaitingResult.current = false;
+  }, [updateState, toast, version]);
+
   const handleCheckForUpdates = async () => {
     setChecking(true);
     try {
-      const result = await window.electronAPI.checkForUpdates();
-      setUpdateState(result);
-      switch (result.status) {
-        case 'downloaded':
-          toast({
-            title: `Update ready${result.version ? ` (${result.version})` : ''}`,
-            description: 'Click Restart & Install to apply.',
-          });
-          break;
-        case 'not-available':
-          toast({ title: "You're on the latest version", description: `SpiceIn v${version}` });
-          break;
-        case 'available':
-          toast({
-            title: 'Update is downloading',
-            description: 'It will install when you restart the app.',
-          });
-          break;
-        case 'dev':
-          toast({
-            title: 'Updates disabled in dev',
-            description: 'Install the packaged build to receive updates.',
-          });
-          break;
-        case 'error':
-          toast({
-            title: 'Update check failed',
-            description: result.error ?? 'Unknown error',
-            variant: 'destructive',
-          });
-          break;
+      const before = await window.electronAPI.getUpdateState();
+      const now = await window.electronAPI.checkForUpdates();
+      awaitingResult.current = true;
+      setUpdateState(now);
+      if (before.status === 'checking') {
+        toast({ title: 'Already checking for updates' });
+      } else if (before.status === 'available') {
+        toast({ title: 'Downloading the update' });
       }
-    } catch (err) {
+    } catch {
       toast({
-        title: 'Update check failed',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        title: 'Could not check for updates',
+        description: 'Please try again later.',
         variant: 'destructive',
       });
     } finally {
@@ -170,6 +196,8 @@ export default function Settings() {
   };
 
   const updateDownloaded = updateState.status === 'downloaded';
+  const updateBusy =
+    checking || updateState.status === 'checking' || updateState.status === 'available';
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -193,18 +221,22 @@ export default function Settings() {
               {updateDownloaded ? (
                 <p className="text-sm text-emerald-600 dark:text-emerald-500 mt-2 flex items-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4" />
-                  Update {updateState.version ? `v${updateState.version} ` : ''}downloaded —
+                  Update {updateState.version ? `v${updateState.version} ` : ''}downloaded,
                   restart to install.
                 </p>
               ) : updateState.status === 'error' ? (
                 <p className="text-sm text-destructive mt-2 flex items-center gap-1.5">
                   <AlertCircle className="w-4 h-4" />
-                  {updateState.error ?? 'Update check failed.'}
+                  {updateState.error ?? 'Could not check for updates.'}
                 </p>
               ) : updateState.status === 'available' ? (
                 <p className="text-sm text-muted-foreground mt-2">
-                  A new version is downloading in the background…
+                  Downloading the update…
                 </p>
+              ) : updateState.status === 'checking' ? (
+                <p className="text-sm text-muted-foreground mt-2">Checking for updates…</p>
+              ) : updateState.status === 'not-available' ? (
+                <p className="text-sm text-muted-foreground mt-2">You are on the latest version.</p>
               ) : (
                 <p className="text-sm text-muted-foreground mt-2">
                   SpiceIn checks for updates automatically once an hour. You can also check now.
@@ -241,8 +273,12 @@ export default function Settings() {
                 disabled={checking}
                 className="min-w-[160px]"
               >
-                <RefreshCw className={'w-4 h-4 mr-2 ' + (checking ? 'animate-spin' : '')} />
-                {checking ? 'Checking…' : 'Check for updates'}
+                <RefreshCw className={'w-4 h-4 mr-2 ' + (updateBusy ? 'animate-spin' : '')} />
+                {updateState.status === 'available'
+                  ? 'Downloading…'
+                  : updateBusy
+                    ? 'Checking…'
+                    : 'Check for updates'}
               </Button>
             )}
           </div>

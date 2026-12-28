@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 
 // Keyboard arrow-navigation for data-entry forms. The client asked that
 // "left / right / up / down buttons must work on software" so the operator can
@@ -189,4 +190,24 @@ export function handleFormNavKeyDown(e: KeyboardEvent<HTMLElement>) {
       if (caretAtEnd(input)) go(fields[idx + 1]);
       break;
   }
+}
+
+// ── Keyboard-only row entry (Sale Order / Builty line-item tables) ──────────
+// Add a row and put the cursor in its Item name, ready to type.
+export function addRowAndFocus(body: HTMLElement | null, newIndex: number, add: () => void) {
+  flushSync(add); // the new row must exist before it can take the cursor
+  focusField(
+    body?.querySelector<HTMLInputElement>(`input[data-nav-row="${newIndex}"][data-nav-col="0"]`)
+  );
+}
+
+// Tab forward from the last row's Delete button starts the next row. A row left
+// completely empty is the way out of the table: Tab then moves on as usual.
+export function isNewRowTab(
+  e: KeyboardEvent<HTMLElement>,
+  isLastRow: boolean,
+  row: Record<string, string>
+) {
+  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false;
+  return isLastRow && Object.values(row).some((v) => v.trim() !== '');
 }

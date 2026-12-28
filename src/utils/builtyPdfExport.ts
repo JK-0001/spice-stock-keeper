@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import type { BuiltyWithItems } from '@/lib/types';
-import { esc, printTwoCopies } from './printDocument';
+import { esc, openBillPrint } from './printDocument';
 
 // Build the HTML for one Builty / Dispatch bill.
 function builtyHtml(builty: BuiltyWithItems): string {
@@ -48,5 +48,5 @@ function builtyHtml(builty: BuiltyWithItems): string {
 }
 
 export function exportBuiltyToPDF(builty: BuiltyWithItems) {
-  printTwoCopies(builtyHtml(builty));
+  openBillPrint(`Builty ${builty.serial_no}`, builtyHtml(builty));
 }

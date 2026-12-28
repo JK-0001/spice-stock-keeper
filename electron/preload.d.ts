@@ -1,8 +1,4 @@
 import type { ColdStorage, Outgoing, InventoryWithStorage, NewColdStorage, NewInventory, NewOutgoing, UpdateInventory, UpdateOutgoing, InventoryFilters, DashboardStats, SaleOrderWithItems, NewSaleOrder, UpdateSaleOrder, BuiltyWithItems, NewBuilty, UpdateBuilty, ItemMaster, NewItemMaster, UpdateItemMaster, PartyMaster, NewPartyMaster, UpdatePartyMaster } from './types';
-type PrintOptions = {
-    copies?: number;
-    autoPrint?: boolean;
-};
 type UpdateStatus = 'idle' | 'checking' | 'available' | 'downloaded' | 'not-available' | 'error' | 'dev';
 type UpdateState = {
     status: UpdateStatus;
@@ -39,11 +35,18 @@ declare global {
                 cancelled?: boolean;
                 needsRestart?: boolean;
             }>;
-            printPDF: (dataUrl: string, options?: PrintOptions) => Promise<{
-                success: boolean;
-                message: string;
+            getPrinters: () => Promise<{
+                name: string;
+                isDefault: boolean;
+            }[]>;
+            renderPdf: (html: string) => Promise<{
+                data: string;
+                pages: number;
             }>;
-            printHTML: (html: string) => Promise<{
+            printFile: (data: string, options: {
+                printer: string;
+                paperSize: string;
+            }) => Promise<{
                 success: boolean;
                 message: string;
             }>;

@@ -3,11 +3,43 @@ import autoTable from 'jspdf-autotable';
 import { format } from 'date-fns';
 import type { InventoryWithStorage, Outgoing } from '@/lib/types';
 import type { BillingCycle } from '@/lib/billing-cycles';
+import { openPrint, type Paper } from './printStore';
 
 export type InventoryItem = InventoryWithStorage;
 
+// Open the print pop-up for a jsPDF report: one copy of the report per
+// requested copy, each starting on a new page, on whichever paper is chosen.
+function openReport(title: string, draw: (doc: jsPDF, paper: Paper, addPage: () => void) => void) {
+  openPrint({
+    title,
+    render: async (paper, copies) => {
+      const orientation = paper.orientation === 'landscape' ? 'l' : 'p';
+      const format = paper.paperSize.toLowerCase();
+      const doc = new jsPDF(orientation, 'mm', format);
+      const addPage = () => {
+        doc.addPage(format, orientation);
+      };
+      for (let copy = 0; copy < copies; copy++) {
+        if (copy > 0) addPage();
+        draw(doc, paper, addPage);
+      }
+      return {
+        data: doc.output('datauristring').split(',')[1],
+        pages: doc.getNumberOfPages(),
+      };
+    },
+  });
+}
+
 export function exportInventoryToPDF(data: InventoryItem[]) {
-  const doc = new jsPDF('p', 'mm', 'a4');
+  openReport('Inventory Report', (doc, paper) => drawInventoryReport(doc, paper, data));
+}
+
+function drawInventoryReport(doc: jsPDF, paper: Paper, data: InventoryItem[]) {
+  // Columns were sized for a 201mm wide table; scale them to the paper.
+  const k = (paper.width - 12) / 201;
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(0, 0, 0);
 
   // Add title
   doc.setFontSize(18);
@@ -45,7 +77,8 @@ export function exportInventoryToPDF(data: InventoryItem[]) {
   // Add table
   autoTable(doc, {
     startY: 45,
-    margin: { left: 5, right: 5 },
+    margin: { left: 6, right: 6, top: 8, bottom: paper.height - paper.usedHeight + 8 },
+    rowPageBreak: 'avoid',
     tableWidth: 'auto',
     head: [['Item Name', 'Brand Name', 'Party Name', 'Purc Rate', 'Cold Storage', 'Lot #',  'Cold Date', 'Bal. Qty']],
     body: tableData,
@@ -63,26 +96,29 @@ export function exportInventoryToPDF(data: InventoryItem[]) {
       cellPadding: 3,
     },
     columnStyles: {
-      0: { cellWidth: 25, halign: 'center' },
-      1: { cellWidth: 25, halign: 'center' },
-      2: { cellWidth: 33, halign: 'center' },
-      3: { cellWidth: 22, halign: 'center' },
-      4: { cellWidth: 30, halign: 'center' },
-      5: { cellWidth: 24, halign: 'center' },
-      6: { cellWidth: 22, halign: 'center' },
-      7: { cellWidth: 20, halign: 'center' },
+      0: { cellWidth: 25 * k, halign: 'center' },
+      1: { cellWidth: 25 * k, halign: 'center' },
+      2: { cellWidth: 33 * k, halign: 'center' },
+      3: { cellWidth: 22 * k, halign: 'center' },
+      4: { cellWidth: 30 * k, halign: 'center' },
+      5: { cellWidth: 24 * k, halign: 'center' },
+      6: { cellWidth: 22 * k, halign: 'center' },
+      7: { cellWidth: 20 * k, halign: 'center' },
     },
   });
 
-  // Output as data URL and open native print dialog
-  const dataUrl = doc.output('dataurl');
-  window.electronAPI.printPDF(dataUrl);
 }
 
 export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[], billingCycles: BillingCycle[], totalStorageCost: number) {
-  const doc = new jsPDF('p', 'mm', 'a4');
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
+  openReport(item.item_name, (doc, paper, addPage) =>
+    drawItemDetail(doc, paper, addPage, item, outgoing, billingCycles, totalStorageCost)
+  );
+}
+
+function drawItemDetail(doc: jsPDF, paper: Paper, addPage: () => void, item: InventoryWithStorage, outgoing: Outgoing[], billingCycles: BillingCycle[], totalStorageCost: number) {
+  const pageWidth = paper.width;
+  const pageHeight = paper.usedHeight;
+  const bottom = paper.height - paper.usedHeight + 8;
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
 
@@ -227,6 +263,11 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
   y += cardH + 8;
 
   // ─── OUTGOING TIMELINE ──────────────────────────────────────
+  if (y > pageHeight - 30) {
+    addPage();
+    y = 16;
+  }
+
   // Section header inside a stat-card style container
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
@@ -250,7 +291,9 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
 
     autoTable(doc, {
       startY: y,
-      margin: { left: margin, right: margin },
+      margin: { left: margin, right: margin, top: 12, bottom },
+      rowPageBreak: 'avoid',
+      showFoot: 'lastPage',
       tableWidth: contentWidth,
       head: [['Date', 'Qty Out', 'Weight Out', 'Remarks']],
       body: outgoingData,
@@ -284,7 +327,7 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
   // ─── COLD STORAGE BILLING CYCLES ────────────────────────────
   // Check page space — if less than 50mm left, start new page
   if (y > pageHeight - 50) {
-    doc.addPage();
+    addPage();
     y = 16;
   }
 
@@ -339,7 +382,9 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
 
     autoTable(doc, {
       startY: y,
-      margin: { left: margin, right: margin },
+      margin: { left: margin, right: margin, top: 12, bottom },
+      rowPageBreak: 'avoid',
+      showFoot: 'lastPage',
       tableWidth: contentWidth,
       head: [['Cycle', 'Start Date', 'End Date', 'Opening Qty', 'Rate', 'Charge', 'Status']],
       body: cyclesData,
@@ -420,7 +465,7 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
 
   // ─── BILLING LOGIC NOTE (matches the info box on the page) ─
   if (y > pageHeight - 30) {
-    doc.addPage();
+    addPage();
     y = 16;
   }
 
@@ -456,7 +501,4 @@ export function printItemDetail(item: InventoryWithStorage, outgoing: Outgoing[]
     doc.text(line, noteBoxX + notePad + 1, y + notePad + 3 + i * noteLineH);
   });
 
-  // ─── OUTPUT ─────────────────────────────────────────────────
-  const dataUrl = doc.output('dataurl');
-  window.electronAPI.printPDF(dataUrl);
 }

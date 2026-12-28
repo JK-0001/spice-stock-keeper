@@ -15,6 +15,7 @@ import ItemsMaster from "./pages/ItemsMaster";
 import PartiesMaster from "./pages/PartiesMaster";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
+import { PrintDialog } from "@/components/print/PrintDialog";
 
 const queryClient = new QueryClient();
 
@@ -23,6 +24,7 @@ const App = () => (
     <TooltipProvider>
       <Toaster />
       <Sonner />
+      <PrintDialog />
       <HashRouter>
         <Routes>
           {/* <Route path="/" element={<AppLayout><Index /></AppLayout>} /> */}

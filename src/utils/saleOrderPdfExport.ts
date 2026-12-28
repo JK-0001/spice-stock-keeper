@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import type { SaleOrderWithItems } from '@/lib/types';
-import { esc, printTwoCopies } from './printDocument';
+import { esc, openBillPrint } from './printDocument';
 
 // Build the HTML for one Sale Order bill.
 function saleOrderHtml(order: SaleOrderWithItems): string {
@@ -52,5 +52,5 @@ function saleOrderHtml(order: SaleOrderWithItems): string {
 }
 
 export function exportSaleOrderToPDF(order: SaleOrderWithItems) {
-  printTwoCopies(saleOrderHtml(order));
+  openBillPrint(`Sale Order ${order.serial_no}`, saleOrderHtml(order));
 }

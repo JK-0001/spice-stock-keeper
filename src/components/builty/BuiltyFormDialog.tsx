@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,7 +17,7 @@ import { usePartySuggestions, useItemNameSuggestions, useMarkaSuggestions } from
 import { useItemsMaster } from '@/hooks/useMasters';
 import { COMMON_UNITS } from '@/components/masters/ItemFormDialog';
 import { useToast } from '@/hooks/use-toast';
-import { handleGridNavKeyDown, handleFormNavKeyDown } from '@/lib/gridNav';
+import { handleGridNavKeyDown, handleFormNavKeyDown, addRowAndFocus, isNewRowTab } from '@/lib/gridNav';
 import type { BuiltyWithItems, NewBuiltyItem } from '@/lib/types';
 
 interface Props {
@@ -97,7 +97,9 @@ export function BuiltyFormDialog({ builty, trigger, open: openProp, onOpenChange
       })
     );
   };
-  const addRow = () => setRows((rs) => [...rs, { ...emptyRow }]);
+  const gridRef = useRef<HTMLTableSectionElement>(null);
+  const addRow = () =>
+    addRowAndFocus(gridRef.current, rows.length, () => setRows((rs) => [...rs, { ...emptyRow }]));
   const removeRow = (idx: number) => setRows((rs) => (rs.length === 1 ? rs : rs.filter((_, i) => i !== idx)));
 
   const totalQty = rows.reduce((sum, r) => {
@@ -206,7 +208,7 @@ export function BuiltyFormDialog({ builty, trigger, open: openProp, onOpenChange
                 <th className="w-10"></th>
               </tr>
             </thead>
-            <tbody onKeyDown={(e) => handleGridNavKeyDown(e, { rows: rows.length, cols: 4 })}>
+            <tbody ref={gridRef} onKeyDown={(e) => handleGridNavKeyDown(e, { rows: rows.length, cols: 4 })}>
               {rows.map((r, idx) => (
                 <tr key={idx} className="border-t border-border">
                   <td className="px-2 py-1">
@@ -257,7 +259,16 @@ export function BuiltyFormDialog({ builty, trigger, open: openProp, onOpenChange
                       variant="ghost"
                       size="icon"
                       onClick={() => removeRow(idx)}
-                      disabled={rows.length === 1}
+                      // aria-disabled, not disabled: it must stay in the Tab order so
+                      // the first row behaves like every other row.
+                      aria-disabled={rows.length === 1}
+                      aria-label="Delete row"
+                      className="aria-disabled:opacity-50 aria-disabled:cursor-default"
+                      onKeyDown={(e) => {
+                        if (!isNewRowTab(e, idx === rows.length - 1, r)) return;
+                        e.preventDefault();
+                        addRow();
+                      }}
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
